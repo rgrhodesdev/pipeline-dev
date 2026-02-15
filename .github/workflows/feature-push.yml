@@ -12,9 +12,9 @@ permissions:
 jobs:
   terraform-plan:
     runs-on: ubuntu-latest
-      steps:
-        - name: Confirm Status
-          run: echo "Feature Plan Success"
+    steps:
+      - name: Confirm Status
+        run: echo "Feature Plan Success"
 
   terraform-apply:
     needs: terraform-planS
