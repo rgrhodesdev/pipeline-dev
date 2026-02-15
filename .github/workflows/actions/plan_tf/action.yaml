@@ -1,0 +1,77 @@
+name: Terraform Plan
+
+inputs:
+  environment:
+      required: true
+  terraform_version:
+      required: true
+  tf_module_name:
+      required: true
+  tf_working_dir:
+      required: true
+  tf_vars:
+      required: true
+
+outputs:
+  terraform_plan:
+      description: "Terraform plan"
+      value: ${{ steps.plan.outputs.summary }}
+  terraform_exitCode:
+      description: "Exit code from terraform plan. An exit code of 0 indicated no changes, 1 a terraform failure, 2 there are pending changes."
+      value: ${{ steps.plan.outputs.exitcode }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Terraform
+      uses: hashicorp/setup-terraform@v3
+      with:
+        terraform_version: ${{ inputs.terraform_version }}
+        terraform_wrapper: false
+
+    - name: Terraform Init
+      working-directory: ${{ inputs.tf_working_dir }}
+      run: terraform init -input=false -backend-config=../tfvars/${{ inputs.environment }}/${{ inputs.environment }}-backend.tfvars
+      shell: bash
+
+    - name: Terraform Plan
+      id: plan
+      working-directory: ${{ inputs.tf_working_dir }}
+      run: |
+        export TERRAFORM_PLAN=""
+        export exitcode=0
+
+        terraform plan ${{ inputs.tf_vars }} -detailed-exitcode -no-color -input=false -out=tfplan || export exitcode=$?
+
+        echo "exitcode=$exitcode" >> $GITHUB_OUTPUT
+
+        if [[ ${exitcode:0} -eq 1 ]]; then
+          echo Terraform Plan Failed!
+          exit 1
+        elif [ $exitcode -eq 2 ]; then
+          TERRAFORM_PLAN=$(terraform show -no-color tfplan)
+        else
+          TERRAFORM_PLAN="No terraform changes"
+          echo "No Terraform changes needed"
+        fi
+
+        echo "summary<<EOF" >> $GITHUB_OUTPUT
+        echo '```terraform' >> $GITHUB_OUTPUT
+        echo "${{ inputs.tf_module_name }}" >> $GITHUB_OUTPUT
+        echo "$TERRAFORM_PLAN" >> $GITHUB_OUTPUT
+        echo '```' >> $GITHUB_OUTPUT
+        echo "EOF" >> $GITHUB_OUTPUT
+      shell: bash
+
+    - name: Publish Terraform Plan to Task Summary
+      env:
+        SUMMARY: ${{ steps.plan.outputs.summary }}
+      run: echo "$SUMMARY" >> $GITHUB_STEP_SUMMARY
+      shell: bash
+
+    - name: Publish Terraform Plan
+      id: plan-artifact
+      uses: actions/upload-artifact@v4
+      with:
+          name: ${{ inputs.tf_module_name }}_tfplan
+          path: ${{ inputs.tf_working_dir }}/tfplan

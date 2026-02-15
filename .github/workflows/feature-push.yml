@@ -1,0 +1,26 @@
+name: Feature/Bugfix Push
+
+on:
+  push:
+    branches: [ "feature/*", "bugfix/*" ]
+
+permissions:
+  id-token: write
+  pull-requests: write
+  contents: read
+
+jobs:
+  terraform-plan:
+    runs-on: ubuntu-latest
+      steps:
+        - name: Confirm Status
+          run: echo "Feature Plan Success"
+
+  terraform-apply:
+    needs: terraform-planS
+    runs-on: ubuntu-latest
+    environment: 
+      name: dev
+    steps:
+      - name: Confirm Status
+        run: echo "Feature Apply Success"

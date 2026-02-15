@@ -1,0 +1,66 @@
+name: S3 Audit Service Build and Deploy
+
+on:
+  push:
+    branches: [ "feature/*", "bugfix/*" ]
+    paths:
+      - 'src/**'
+
+
+permissions:
+  id-token: write
+  contents: read
+
+jobs:
+
+  build-and-upload:
+    name: Build and Deploy
+    runs-on: ubuntu-latest
+    concurrency:
+      group: "${{ github.repository }}-${{ github.ref_name }}"
+    environment: dev
+    steps:
+      - name: checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.12.0'
+
+      - name: Install dependencies
+        run: npm install 
+        working-directory: ./src/feature-a
+
+      - name: Build TypeScript
+        run: npm run build
+        working-directory: ./src/feature-a
+
+      - name: Move node dependencies to dist
+        run: mv node_modules dist/node_modules
+        working-directory: ./src/feature-a
+
+
+      - name: Zip function code
+        run: zip -r feature-a.zip .
+        working-directory: ./src/feature-a/dist
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_NLV }}
+          role-session-name: GitHub_to_AWS_via_FederatedOIDC
+          aws-region: eu-west-1
+
+      - name: Upload to S3
+        run: aws s3 cp ./src/feature-a/dist/feature-a.zip s3://dev-feature-a-service-deployment/feature-a.zip
+
+      - name: Update Lambda code and publish new version
+        id: update_code
+        run: |
+          VERSION=$(aws lambda update-function-code --function-name dev-feature-a-audit --s3-bucket dev-feature-a-service-deployment --s3-key feature-a.zip --publish | jq -r .Version)
+          echo "version=$VERSION" >> $GITHUB_OUTPUT
+
+      - name: Update alias to new version
+        run: |
+          aws lambda update-alias --function-name dev-feature-a-audit --name main --function-version ${{ steps.update_code.outputs.version }}

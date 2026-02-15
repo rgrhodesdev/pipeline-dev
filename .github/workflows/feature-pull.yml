@@ -1,0 +1,116 @@
+name: Feature Pull
+
+on:
+  workflow_dispatch:
+  #pull_request:
+   # branches:
+    #  - develop
+  #push:
+   # branches: [ "feature/*", "bugfix/*" ]
+    #paths:
+     # - 'features/**'
+
+permissions:
+  id-token: write
+  pull-requests: write
+  contents: read
+
+env:
+  TF_VERSION: v1.13.0
+
+jobs:
+  deploy-feature:
+    strategy:
+      matrix:
+        # List your features here
+        feature: [feature-a]
+    runs-on: ubuntu-latest
+    environment:
+      name: dev
+    steps:    
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_NLV }}
+          role-session-name: GitHub_to_AWS_via_FederatedOIDC
+          aws-region: eu-west-1
+
+      - name: Prepare Terraform Environment Config Files
+        env:
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          chmod +x ./scripts/tf-prepare-environment.sh
+          ./scripts/tf-prepare-environment.sh dev
+
+      - name: Initialise Terraform
+        id: init
+        env:
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          cd "./features/$FEATURE/infrastructure"
+          terraform init -backend-config="dev.conf" -input=false
+        
+      - name: Terraform Plan
+        id: plan
+        env:
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          cd "./features/$FEATURE/infrastructure"
+          terraform plan -var-file="dev.tfvars" -no-color | tee $GITHUB_WORKSPACE/prplan.txt
+          
+      - name: Post Terraform Plan Output
+        uses: actions/github-script@v6
+        #env:
+          #PLAN: "terraform\n${{ steps.plan.outputs.stdout }}"
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          script: |
+
+            const fs = require('fs');
+            const planPath = `${process.env.GITHUB_WORKSPACE}/prplan.txt`;
+            let plan = fs.readFileSync(planPath, 'utf8');
+
+            if (plan.length > 60000) {
+              plan = plan.substring(0, 60000) + "\n.. [Truncated]";
+            }
+
+            console.log("--- Terraform Plan Output Start ---");
+            console.log(plan);
+            console.log("--- Terraform Plan Output End ---");
+
+            
+
+            const output = `
+            <details><summary>Show Plan for Deployment</summary>
+            
+            \`\`\`terraform
+            ${plan}
+            \`\`\`
+
+            </details>
+
+            *Pushed by: @${{ github.actor }}, Action: \`${{ github.event_name }}\`*`;
+
+            github.rest.issues.createComment({
+              issue_number: ${{ github.event.number || inputs.pr_number }},
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            })
+
+            github.rest.issues.addLabels({
+              issue_number: ${{ github.event.number || inputs.pr_number }},
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              labels: ['${{ ((github.base_ref || inputs.target_branch) == 'main' && 'PRODUCTION') || ((github.base_ref || inputs.target_branch) == 'prelive' && 'PRL')  || ((github.base_ref || inputs.target_branch) == 'test' && 'TST') || ((github.base_ref || inputs.target_branch) == 'develop' && 'DEV') }}']
+            })

@@ -1,0 +1,74 @@
+name: Feature/Bugfix Push
+
+on:
+  push:
+    branches: [ "develop" ]
+    paths:
+      - 'infrastructure/**'
+
+permissions:
+  id-token: write
+  pull-requests: write
+  contents: read
+
+env:
+  TF_VERSION: v1.13.0
+
+jobs:
+  deploy-feature:
+    strategy:
+      max-parallel: 1
+      matrix:
+        # List your features here
+        feature: ["global", "feature-a", "feature-b", "feature-c"]
+    runs-on: ubuntu-latest
+    environment:
+      name: test
+    steps:    
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag_name || github.ref }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v2
+        with:
+          terraform_version: ${{ env.TF_VERSION }}
+
+      - name: Configure AWS Credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ secrets.AWS_OIDC_NLV }}
+          role-session-name: GitHub_to_AWS_via_FederatedOIDC
+          aws-region: eu-west-1
+
+      - name: Prepare Terraform Environment Config Files
+        env:
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          chmod +x ./scripts/tf-prepare-environment.sh
+          ./scripts/tf-prepare-environment.sh test
+
+      - name: Initialise Terraform
+        id: init
+        env:
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          cd "./infrastructure/$FEATURE"
+          terraform init -backend-config="test.conf" -input=false
+        
+      - name: Terraform Plan
+        id: plan
+        env:
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          cd "./infrastructure/$FEATURE"
+          terraform plan -out "planfile" -var-file="../environments/test/config.tfvars" -no-color
+
+      - name: Terraform Apply
+        id: apply
+        env:
+          FEATURE: ${{ matrix.feature }}
+        run: |
+          cd "./infrastructure/$FEATURE"
+          terraform apply -input=false "planfile"
